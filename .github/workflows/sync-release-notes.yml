@@ -1,0 +1,107 @@
+name: Sync KirinList Release Notes
+
+# Editing a versioned note updates an existing GitHub Release description.
+# APK assets are not rebuilt, replaced, or re-signed by this workflow.
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'release-notes/v*.md'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing GitHub release tag (for example 1.7.1 or beta-138)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sync curated notes to an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PREVIOUS_SHA: ${{ github.event.before }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=()
+          manual_tag=""
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$INPUT_TAG" =~ ^beta-[0-9]+$ ]]; then
+              manual_tag="$INPUT_TAG"
+              version="$(sed -n 's/^[[:space:]]*const val NAME = "\([^"]*\)".*/\1/p' version.kt | head -n 1)"
+            elif [[ "$INPUT_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+              version="${INPUT_TAG#v}"
+              manual_tag="$version"
+            else
+              echo "::error::Invalid release tag: $INPUT_TAG"
+              exit 1
+            fi
+            files+=("release-notes/v${version}.md")
+          else
+            while IFS= read -r file; do
+              [[ -n "$file" ]] && files+=("$file")
+            done < <(git diff --name-only "$PREVIOUS_SHA" "$GITHUB_SHA" -- 'release-notes/v*.md')
+          fi
+
+          for file in "${files[@]}"; do
+            [[ -s "$file" ]] || {
+              echo "::error::Release note file is missing or empty: $file"
+              exit 1
+            }
+
+            filename="$(basename "$file" .md)"
+            version="${filename#v}"
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || {
+              echo "::error::Invalid versioned release note path: $file"
+              exit 1
+            }
+
+            grep -Fxq "# KirinList v${version}" "$file" || {
+              echo "::error::Release notes heading does not match v${version}"
+              exit 1
+            }
+
+            tag="$version"
+            [[ -n "$manual_tag" ]] && tag="$manual_tag"
+            if ! release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.id' 2>/dev/null)"; then
+              release_id=""
+            fi
+
+            # On an automatic note edit, beta releases use beta-CODE while stable releases use NAME.
+            if [[ -z "$release_id" && -z "$manual_tag" ]]; then
+              current_version="$(sed -n 's/^[[:space:]]*const val NAME = "\([^"]*\)".*/\1/p' version.kt | head -n 1)"
+              if [[ "$current_version" == "$version" ]]; then
+                current_code="$(sed -n 's/^[[:space:]]*const val CODE = \([0-9][0-9]*\).*/\1/p' version.kt | head -n 1)"
+                beta_tag="beta-${current_code}"
+                if release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$beta_tag" --jq '.id' 2>/dev/null)"; then
+                  tag="$beta_tag"
+                else
+                  release_id=""
+                fi
+              fi
+            fi
+
+            if [[ -z "$release_id" ]]; then
+              echo "::notice::Release $tag is not published; skipping description sync."
+              continue
+            fi
+            [[ "$release_id" =~ ^[0-9]+$ ]] || {
+              echo "::error::Invalid release id returned for $tag"
+              exit 1
+            }
+
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" \
+              -f body="$(cat "$file")" >/dev/null
+            echo "Updated $tag release description from $file (APK assets unchanged)."
+          done
