@@ -21,18 +21,20 @@ Track your anime and manga, discover new titles, and manage your AniList lists. 
 <details>
 <summary><strong>Downloads</strong></summary>
 
-KirinList stable APKs, when available, are listed on this fork's [Releases page](https://github.com/lanzmagick/KirinList/releases). Development/debug APKs are kept as temporary GitHub Actions artifacts and are not published as prereleases.
+KirinList signed stable APKs are published on this fork's [Releases page](https://github.com/lanzmagick/KirinList/releases). Downloadable APKs use the KirinList filename and production release signing; debug APK artifacts are no longer published.
 
 </details>
 
 <details>
 <summary><strong>Build</strong></summary>
 
-Open the project in Android Studio with JDK 17 and the required Android SDK, or build a FOSS debug APK with:
+Open the project in Android Studio with JDK 17 and the required Android SDK. To compile an unsigned FOSS release build for local verification:
 
 ```sh
-./gradlew :app:assembleFossDebug
+./gradlew :app:assembleFossRelease --no-daemon
 ```
+
+Signed, distributable release APKs are built and published through the stable-release workflow using the repository's Android signing key.
 
 </details>
 
