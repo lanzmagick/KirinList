@@ -1,6 +1,6 @@
-name: Sync KirinList Release Notes
+name: Sync KirinList Stable Release Notes
 
-# Editing a versioned note updates an existing GitHub Release description.
+# Editing a versioned note updates an existing stable GitHub Release description.
 # APK assets are not rebuilt, replaced, or re-signed by this workflow.
 on:
   push:
@@ -11,12 +11,16 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Existing GitHub release tag (for example 1.7.1 or beta-138)'
+        description: 'Existing stable release tag (for example 1.7.2)'
         required: true
         type: string
 
 permissions:
   contents: write
+
+concurrency:
+  group: kirinlist-release-notes
+  cancel-in-progress: false
 
 jobs:
   sync:
@@ -24,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Sync curated notes to an existing release
+      - name: Sync curated notes to an existing stable release
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
@@ -37,14 +41,11 @@ jobs:
           manual_tag=""
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            if [[ "$INPUT_TAG" =~ ^beta-[0-9]+$ ]]; then
-              manual_tag="$INPUT_TAG"
-              version="$(sed -n 's/^[[:space:]]*const val NAME = "\([^"]*\)".*/\1/p' version.kt | head -n 1)"
-            elif [[ "$INPUT_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
-              version="${INPUT_TAG#v}"
-              manual_tag="$version"
+            if [[ "$INPUT_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+              manual_tag="${INPUT_TAG#v}"
+              version="$manual_tag"
             else
-              echo "::error::Invalid release tag: $INPUT_TAG"
+              echo "::error::Stable release tags must be numeric versions such as 1.7.2."
               exit 1
             fi
             files+=("release-notes/v${version}.md")
@@ -78,22 +79,8 @@ jobs:
               release_id=""
             fi
 
-            # On an automatic note edit, beta releases use beta-CODE while stable releases use NAME.
-            if [[ -z "$release_id" && -z "$manual_tag" ]]; then
-              current_version="$(sed -n 's/^[[:space:]]*const val NAME = "\([^"]*\)".*/\1/p' version.kt | head -n 1)"
-              if [[ "$current_version" == "$version" ]]; then
-                current_code="$(sed -n 's/^[[:space:]]*const val CODE = \([0-9][0-9]*\).*/\1/p' version.kt | head -n 1)"
-                beta_tag="beta-${current_code}"
-                if release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$beta_tag" --jq '.id' 2>/dev/null)"; then
-                  tag="$beta_tag"
-                else
-                  release_id=""
-                fi
-              fi
-            fi
-
             if [[ -z "$release_id" ]]; then
-              echo "::notice::Release $tag is not published; skipping description sync."
+              echo "::notice::Stable release $tag is not published; skipping description sync."
               continue
             fi
             [[ "$release_id" =~ ^[0-9]+$ ]] || {
@@ -103,5 +90,5 @@ jobs:
 
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" \
               -f body="$(cat "$file")" >/dev/null
-            echo "Updated $tag release description from $file (APK assets unchanged)."
+            echo "Updated stable release $tag from $file (APK assets unchanged)."
           done
