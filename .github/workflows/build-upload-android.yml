@@ -6,6 +6,7 @@ on:
       - 'master'
     paths:
       - 'version.properties'
+      - '.github/workflows/build-upload-android.yml'
   workflow_dispatch:
     inputs:
       single_apk:
@@ -22,6 +23,12 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+
+      - name: Set up Ruby and install Fastlane dependencies
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+          bundler-cache: true
 
       - name: Restore and validate persistent signing key (two secrets)
         env:
@@ -74,7 +81,7 @@ jobs:
         run: sed -i -e '/isEnable/s/true/false/' app/build.gradle.kts
 
       - name: Build Android release
-        run: fastlane release
+        run: bundle exec fastlane release
 
       - name: Extract version
         id: get_version
