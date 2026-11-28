@@ -3,6 +3,7 @@
  *
  * Update this file before building a new app release.
  * Both the phone and Wear OS modules read their versions from these constants.
+ * Curated release notes live at release-notes/v<NAME>.md and are required for publishing.
  */
 object AppVersion {
     const val CODE = 138
