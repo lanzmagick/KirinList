@@ -1,14 +1,21 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.jetbrains.kotlin.compose)
     alias(libs.plugins.koin.compiler)
 }
 
-val versionProps = Properties().also {
-    it.load(project.rootProject.file("version.properties").reader())
+val versionFile = rootProject.file("version.kt")
+val versionSource = versionFile.readText()
+
+fun readVersionConstant(name: String): String {
+    val declaration = Regex("""const val $name\s*=\s*("[^"]*"|\d+)""")
+        .find(versionSource)
+        ?: error("Missing $name in ${versionFile.path}")
+    return declaration.groupValues[1].removeSurrounding("\"")
 }
+
+val wearVersionCode = readVersionConstant("WEAR_CODE").toInt()
+val wearVersionName = readVersionConstant("WEAR_NAME")
 
 val appPackageName = rootProject.extra["appPackageName"] as String
 
@@ -20,8 +27,8 @@ android {
         applicationId = appPackageName
         minSdk = libs.versions.wear.minSdk.get().toInt()
         targetSdk = libs.versions.wear.targetSdk.get().toInt()
-        versionCode = versionProps.getProperty("wear_code").toInt()
-        versionName = versionProps.getProperty("wear_name")
+        versionCode = wearVersionCode
+        versionName = wearVersionName
     }
 
     buildTypes {
