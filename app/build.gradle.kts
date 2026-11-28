@@ -12,7 +12,7 @@ val versionFile = rootProject.file("version.kt")
 val versionSource = versionFile.readText()
 
 fun readVersionConstant(name: String): String {
-    val declaration = Regex("""const val $name\\s*=\\s*("[^"]*"|\\d+)""")
+        val declaration = Regex("""const val $name\s*=\s*("[^"]*"|\d+)""")
         .find(versionSource)
         ?: error("Missing $name in ${versionFile.path}")
     return declaration.groupValues[1].removeSurrounding("\"")
