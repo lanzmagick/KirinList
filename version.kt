@@ -2,6 +2,7 @@
  * Central version definitions for KirinList Android applications.
  *
  * Update this file before building a new app release.
+ * Both the phone and Wear OS modules read their versions from these constants.
  */
 object AppVersion {
     const val CODE = 138
