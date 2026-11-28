@@ -1,6 +1,6 @@
 # KirinList Release Notes
 
-Each KirinList Android version has its own curated release note file.
+Each KirinList Android version has its own curated release note file. Published GitHub Releases use stable numeric version tags only; debug builds are kept separate as temporary Actions artifacts.
 
 Examples:
 
