@@ -21,7 +21,7 @@ Track your anime and manga, discover new titles, and manage your AniList lists. 
 <details>
 <summary><strong>Downloads</strong></summary>
 
-KirinList APKs, when available, are listed on this fork's [Releases page](https://github.com/lanzmagick/KirinList/releases).
+KirinList stable APKs, when available, are listed on this fork's [Releases page](https://github.com/lanzmagick/KirinList/releases). Development/debug APKs are kept as temporary GitHub Actions artifacts and are not published as prereleases.
 
 </details>
 
