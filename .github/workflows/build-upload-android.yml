@@ -6,6 +6,8 @@ on:
       - master
     paths:
       - 'version.kt'
+      - 'app/build.gradle.kts'
+      - '.github/workflows/build-upload-android.yml'
 
 permissions:
   contents: write
@@ -128,5 +130,19 @@ jobs:
           body_path: ${{ steps.validate_notes.outputs.file }}
           files: app/build/outputs/apk/foss/release/*.apk
           fail_on_unmatched_files: true
+          overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Remove legacy AniHyou-prefixed APK assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.get_version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r asset; do
+            [[ "$asset" =~ ^anihyou-${VERSION}-foss-.*-release\\.apk$ ]] || continue
+            gh release delete-asset "$VERSION" "$asset" --repo "$GITHUB_REPOSITORY" --yes
+            echo "Removed old APK filename: $asset"
+          done < <(gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
