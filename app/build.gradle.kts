@@ -1,5 +1,3 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.jetbrains.kotlin.compose)
@@ -10,9 +8,18 @@ plugins {
 
 val appPackageName = rootProject.extra["appPackageName"] as String
 
-val versionProps = Properties().also {
-    it.load(project.rootProject.file("version.properties").reader())
+val versionFile = rootProject.file("version.kt")
+val versionSource = versionFile.readText()
+
+fun readVersionConstant(name: String): String {
+    val declaration = Regex("""const val $name\\s*=\\s*("[^"]*"|\\d+)""")
+        .find(versionSource)
+        ?: error("Missing $name in ${versionFile.path}")
+    return declaration.groupValues[1].removeSurrounding("\"")
 }
+
+val appVersionCode = readVersionConstant("CODE").toInt()
+val appVersionName = readVersionConstant("NAME")
 
 android {
     namespace = appPackageName
@@ -22,8 +29,8 @@ android {
         applicationId = appPackageName
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = versionProps.getProperty("code").toInt()
-        versionName = versionProps.getProperty("name")
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -147,7 +154,7 @@ androidComponents {
 }
 
 base {
-    archivesName = "anihyou-${versionProps.getProperty("name")}"
+    archivesName = "anihyou-$appVersionName"
 }
 
 kotlin {
