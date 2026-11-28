@@ -79,17 +79,41 @@ jobs:
       - if: ${{ inputs.single_apk == true }}
         run: sed -i -e '/isEnable/s/true/false/' app/build.gradle.kts
 
-      - name: Build Android release
-        run: bundle exec fastlane release
-
       - name: Extract version
         id: get_version
+        shell: bash
         run: |
+          set -euo pipefail
           VERSION=$(sed -n 's/^[[:space:]]*const val NAME = "\([^"]*\)".*/\1/p' version.kt | head -n 1)
           CODE=$(sed -n 's/^[[:space:]]*const val CODE = \([0-9][0-9]*\).*/\1/p' version.kt | head -n 1)
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "code=$CODE" >> $GITHUB_OUTPUT
+          [[ -n "$VERSION" && -n "$CODE" ]] || {
+            echo "::error::Could not read NAME and CODE from version.kt."
+            exit 1
+          }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
 
+      - name: Validate versioned release notes
+        id: validate_notes
+        shell: bash
+        env:
+          VERSION: ${{ steps.get_version.outputs.version }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="release-notes/v${VERSION}.md"
+          if [[ ! -s "$NOTES_FILE" ]]; then
+            echo "::error::Missing release notes: $NOTES_FILE"
+            exit 1
+          fi
+          if ! grep -Fxq "# KirinList v${VERSION}" "$NOTES_FILE"; then
+            echo "::error::Release notes heading must be '# KirinList v${VERSION}'."
+            exit 1
+          fi
+          echo "file=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+          echo "Validated $NOTES_FILE."
+
+      - name: Build Android release
+        run: bundle exec fastlane release
       - name: Check for Release/Beta prefix
         id: check_prefix
         run: |
@@ -113,6 +137,7 @@ jobs:
           tag_name: ${{ steps.check_prefix.outputs.tag_name }}
           name: ${{ steps.check_prefix.outputs.tag_name }}
           prerelease: ${{ steps.check_prefix.outputs.is_prerelease == 'true' }}
+          body_path: ${{ steps.validate_notes.outputs.file }}
           files: app/build/outputs/apk/foss/release/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
