@@ -12,3 +12,9 @@
 local.properties
 /fastlane/report.xml
 .kotlin
+# Private Android release signing materials (generated locally by tools/KirinList-Keystore.cmd)
+*.jks
+*.keystore
+*.p12
+*.pfx
+signing-secrets*.txt
