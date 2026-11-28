@@ -44,7 +44,7 @@ jobs:
       - name: Prepare APK
         id: apk
         run: |
-          VERSION=$(sed -n 's/^[[:space:]]*const val NAME = "\\([^"]*\\)".*/\\1/p' version.kt | tr -d '\r')
+                    VERSION=$(sed -n 's/^[[:space:]]*const val NAME = "\([^"]*\)".*/\1/p' version.kt | tr -d '\r')
           SHORT_SHA=${GITHUB_SHA:0:7}
 
           if [ -z "$VERSION" ]; then
