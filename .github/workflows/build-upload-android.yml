@@ -6,7 +6,6 @@ on:
       - 'master'
     paths:
       - 'version.kt'
-      - '.github/workflows/build-upload-android.yml'
   workflow_dispatch:
     inputs:
       single_apk:
@@ -87,7 +86,7 @@ jobs:
         id: get_version
         run: |
           VERSION=$(sed -n 's/^[[:space:]]*const val NAME = "\([^"]*\)".*/\1/p' version.kt | head -n 1)
-          CODE=$(sed -n 's/^[[:space:]]*const val CODE = \([0-9][0-9]*).*/\1/p' version.kt | head -n 1)
+          CODE=$(sed -n 's/^[[:space:]]*const val CODE = \([0-9][0-9]*\).*/\1/p' version.kt | head -n 1)
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "code=$CODE" >> $GITHUB_OUTPUT
 
