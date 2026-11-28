@@ -1,4 +1,4 @@
-name: KirinList APK Release
+name: KirinList FOSS Debug Build
 
 on:
   push:
@@ -11,10 +11,10 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: kirinlist-build
+  group: kirinlist-debug-build
   cancel-in-progress: false
 
 jobs:
@@ -32,58 +32,15 @@ jobs:
           java-version: 17
           distribution: temurin
 
-      - name: Build Universal FOSS APK
+      - name: Build FOSS debug APKs
         run: |
           chmod +x gradlew
-
-          sed -i -e '/isEnable = true/s/true/false/' app/build.gradle.kts
-
           ./gradlew :app:assembleFossDebug --no-daemon
 
-      - name: Prepare APK
-        id: apk
-        run: |
-          VERSION=$(sed -n 's/^[[:space:]]*const val NAME = "\([^"]*\)".*/\1/p' version.kt | tr -d '\r')
-          SHORT_SHA=${GITHUB_SHA:0:7}
-
-          if [ -z "$VERSION" ]; then
-            echo "Version not found!"
-            exit 1
-          fi
-
-          mkdir -p release-apk
-
-          APK_FILES=(app/build/outputs/apk/foss/debug/*.apk)
-
-          if [ "${#APK_FILES[@]}" -ne 1 ]; then
-            echo "Expected one universal APK, found ${#APK_FILES[@]}"
-            exit 1
-          fi
-
-          APK_NAME="KirinList-${VERSION}-${SHORT_SHA}.apk"
-
-          cp "${APK_FILES[0]}" "release-apk/${APK_NAME}"
-
-          echo "name=${APK_NAME}" >> "$GITHUB_OUTPUT"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-
-      - name: Publish APK to GitHub Releases
-        uses: softprops/action-gh-release@v2
+      - name: Upload debug APKs as a temporary CI artifact
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ steps.apk.outputs.version }}-${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          name: KirinList ${{ steps.apk.outputs.version }}
-          prerelease: true
-          make_latest: false
-          fail_on_unmatched_files: true
-          files: release-apk/*.apk
-          body: |
-            KirinList ${{ steps.apk.outputs.version }}
-
-            APK: ${{ steps.apk.outputs.name }}
-
-            Universal FOSS Debug APK.
-            Built from commit: ${{ github.sha }}
-
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: KirinList-FOSS-debug-${{ github.sha }}
+          path: app/build/outputs/apk/foss/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
