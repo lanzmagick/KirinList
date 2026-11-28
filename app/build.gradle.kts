@@ -154,7 +154,7 @@ androidComponents {
 }
 
 base {
-    archivesName = "anihyou-$appVersionName"
+    archivesName = "KirinList-$appVersionName"
 }
 
 kotlin {
