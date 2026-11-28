@@ -1,14 +1,21 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.anihyou.feature)
 }
 
 val appPackageName = rootProject.extra["appPackageName"] as String
 
-val versionProps = Properties().also {
-    it.load(project.rootProject.file("version.properties").reader())
+val versionFile = rootProject.file("version.kt")
+val versionSource = versionFile.readText()
+
+fun readVersionConstant(name: String): String {
+    val declaration = Regex("""const val $name\s*=\s*("[^"]*"|\d+)""")
+        .find(versionSource)
+        ?: error("Missing $name in ${versionFile.path}")
+    return declaration.groupValues[1].removeSurrounding("\"")
 }
+
+val appVersionCode = readVersionConstant("CODE")
+val appVersionName = readVersionConstant("NAME")
 
 android {
     namespace = "$appPackageName.feature.settings"
@@ -18,8 +25,8 @@ android {
     }
 
     buildTypes.all {
-        buildConfigField("int", "VERSION_CODE", versionProps.getProperty("code"))
-        buildConfigField("String", "VERSION_NAME", "\"${versionProps.getProperty("name")}\"")
+        buildConfigField("int", "VERSION_CODE", appVersionCode)
+        buildConfigField("String", "VERSION_NAME", "\"$appVersionName\"")
     }
 }
 
