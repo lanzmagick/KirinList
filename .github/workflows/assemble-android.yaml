@@ -1,19 +1,25 @@
-name: Assemble android app
+name: Assemble Android release (PR verification)
 
 on:
-  pull_request: 
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   build:
-   runs-on: ubuntu-latest
-   steps:
-     - uses: actions/checkout@v7
-     
-     - name: Set up JDK
-       uses: actions/setup-java@v6
-       with:
-        java-version: 17
-        distribution: temurin
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
 
-     - name: Assemble FOSS debug
-       run: ./gradlew :app:assembleFossDebug
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          java-version: 17
+          distribution: temurin
+
+      - name: Assemble unsigned FOSS release for verification
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleFossRelease --no-daemon
