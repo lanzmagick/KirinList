@@ -1,0 +1,3 @@
+- Android release signing now uses the persistent KirinList upload keystore.
+- Beta build to verify consistent APK signing and future in-place updates.
+- No user-facing app feature changes in this build.
