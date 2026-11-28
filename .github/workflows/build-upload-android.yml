@@ -1,27 +1,30 @@
-name: Android Build Release FOSS APK
+name: KirinList Stable Android Release
 
 on:
   push:
     branches:
-      - 'master'
+      - master
     paths:
       - 'version.kt'
-  workflow_dispatch:
-    inputs:
-      single_apk:
-        description: 'Build only the universal apk'
-        type: boolean
 
-env:
-  BRANCH_NAME: ${{ github.base_ref || github.ref_name }}
+permissions:
+  contents: write
+
+concurrency:
+  group: kirinlist-stable-release
+  cancel-in-progress: false
 
 jobs:
   build:
+    if: startsWith(github.event.head_commit.message, 'release:')
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: write
+
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout Repository
+        uses: actions/checkout@v7
 
       - name: Set up Ruby and install Fastlane dependencies
         uses: ruby/setup-ruby@v1
@@ -29,7 +32,7 @@ jobs:
           ruby-version: '3.3'
           bundler-cache: true
 
-      - name: Restore and validate persistent signing key (two secrets)
+      - name: Restore and validate persistent signing key
         env:
           ANDROID_SIGNING_KEYSTORE_BASE64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_BASE64 }}
           ANDROID_SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
@@ -37,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${ANDROID_SIGNING_KEYSTORE_BASE64:-}" || -z "${ANDROID_SIGNING_PASSWORD:-}" ]]; then
-            echo "::error::Add the two signing secrets: ANDROID_SIGNING_KEYSTORE_BASE64 and ANDROID_SIGNING_PASSWORD."
+            echo "::error::Add ANDROID_SIGNING_KEYSTORE_BASE64 and ANDROID_SIGNING_PASSWORD."
             exit 1
           fi
 
@@ -46,7 +49,6 @@ jobs:
           printf '%s' "$ANDROID_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           test -s "$KEYSTORE_PATH"
 
-          # Verify the store password, the kirinlist alias, and that the same password unlocks the private key.
           if ! keytool -importkeystore -noprompt \
             -srckeystore "$KEYSTORE_PATH" -srcstoretype JKS \
             -srcstorepass:env ANDROID_SIGNING_PASSWORD \
@@ -55,12 +57,11 @@ jobs:
             -destkeystore "$RUNNER_TEMP/KirinList-signing-check.p12" \
             -deststoretype PKCS12 -deststorepass:env ANDROID_SIGNING_PASSWORD \
             > "$RUNNER_TEMP/KirinList-signing-check.log" 2>&1; then
-            echo "::error::Signing key could not be opened. Check the password and that the keystore alias is kirinlist."
+            echo "::error::Signing key validation failed. Check the keystore password and kirinlist alias."
             exit 1
           fi
           rm -f "$RUNNER_TEMP/KirinList-signing-check.p12" "$RUNNER_TEMP/KirinList-signing-check.log"
 
-          # Fastlane consumes these local variables; only the two ANDROID_* values are GitHub Secrets.
           echo "KEYSTORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
           echo "KEYSTORE_PASSWORD=$ANDROID_SIGNING_PASSWORD" >> "$GITHUB_ENV"
           echo "KEY_PASSWORD=$ANDROID_SIGNING_PASSWORD" >> "$GITHUB_ENV"
@@ -76,9 +77,6 @@ jobs:
           java-version: 17
           distribution: temurin
 
-      - if: ${{ inputs.single_apk == true }}
-        run: sed -i -e '/isEnable/s/true/false/' app/build.gradle.kts
-
       - name: Extract version
         id: get_version
         shell: bash
@@ -88,6 +86,10 @@ jobs:
           CODE=$(sed -n 's/^[[:space:]]*const val CODE = \([0-9][0-9]*\).*/\1/p' version.kt | head -n 1)
           [[ -n "$VERSION" && -n "$CODE" ]] || {
             echo "::error::Could not read NAME and CODE from version.kt."
+            exit 1
+          }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || {
+            echo "::error::Stable versions must use a plain numeric version without prerelease suffixes."
             exit 1
           }
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -112,32 +114,19 @@ jobs:
           echo "file=$NOTES_FILE" >> "$GITHUB_OUTPUT"
           echo "Validated $NOTES_FILE."
 
-      - name: Build Android release
+      - name: Build signed Android release
         run: bundle exec fastlane release
-      - name: Check for Release/Beta prefix
-        id: check_prefix
-        run: |
-          MSG=$(echo "${{ github.event.head_commit.message }}" | head -n 1)
-          if [[ $MSG == beta:* ]]; then
-            echo "is_release=true" >> $GITHUB_OUTPUT
-            echo "is_prerelease=true" >> $GITHUB_OUTPUT
-            echo "tag_name=beta-${{ steps.get_version.outputs.code }}" >> $GITHUB_OUTPUT
-          elif [[ $MSG == release:* ]]; then
-            echo "is_release=true" >> $GITHUB_OUTPUT
-            echo "is_prerelease=false" >> $GITHUB_OUTPUT
-            echo "tag_name=${{ steps.get_version.outputs.version }}" >> $GITHUB_OUTPUT
-          else
-            echo "is_release=false" >> $GITHUB_OUTPUT
-          fi
 
-      - name: Create GitHub Release
-        if: steps.check_prefix.outputs.is_release == 'true'
+      - name: Publish stable GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.check_prefix.outputs.tag_name }}
-          name: ${{ steps.check_prefix.outputs.tag_name }}
-          prerelease: ${{ steps.check_prefix.outputs.is_prerelease == 'true' }}
+          tag_name: ${{ steps.get_version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: KirinList v${{ steps.get_version.outputs.version }}
+          prerelease: false
+          make_latest: true
           body_path: ${{ steps.validate_notes.outputs.file }}
           files: app/build/outputs/apk/foss/release/*.apk
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
