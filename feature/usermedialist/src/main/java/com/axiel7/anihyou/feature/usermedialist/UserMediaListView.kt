@@ -104,14 +104,14 @@ fun UserMediaListView(
     }
 
     PullToRefreshBox(
-        isRefreshing = uiState.fetchFromNetwork,
+        isRefreshing = uiState.fetchFromNetwork || uiState.isLoadingPlusOne,
         onRefresh = { event?.refreshList() },
         modifier = Modifier.fillMaxSize(),
         state = pullRefreshState,
         indicator = {
             PullToRefreshDefaults.LoadingIndicator(
                 state = pullRefreshState,
-                isRefreshing = uiState.fetchFromNetwork,
+                isRefreshing = uiState.fetchFromNetwork || uiState.isLoadingPlusOne,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
         }
