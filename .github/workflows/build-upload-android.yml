@@ -1,4 +1,4 @@
-name: KirinList Stable Android Release
+name: KirinList Android Release
 
 on:
   push:
@@ -8,6 +8,13 @@ on:
       - 'version.kt'
       - 'app/build.gradle.kts'
       - '.github/workflows/build-upload-android.yml'
+  workflow_dispatch:
+    inputs:
+      publish_stable:
+        description: 'Publish a stable GitHub Release after the APK build succeeds'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -18,7 +25,6 @@ concurrency:
 
 jobs:
   build:
-    if: startsWith(github.event.head_commit.message, 'release:')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -116,10 +122,19 @@ jobs:
           echo "file=$NOTES_FILE" >> "$GITHUB_OUTPUT"
           echo "Validated $NOTES_FILE."
 
-      - name: Build signed Android release
+      - name: Build signed Android release APK
         run: bundle exec fastlane release
 
+      - name: Upload signed APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KirinList-v${{ steps.get_version.outputs.version }}-signed-apk
+          path: app/build/outputs/apk/foss/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Publish stable GitHub Release
+        if: (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')) || (github.event_name == 'workflow_dispatch' && inputs.publish_stable)
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.get_version.outputs.version }}
@@ -135,6 +150,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Remove legacy AniHyou-prefixed APK assets
+        if: (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')) || (github.event_name == 'workflow_dispatch' && inputs.publish_stable)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.get_version.outputs.version }}
