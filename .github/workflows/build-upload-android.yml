@@ -10,17 +10,20 @@ on:
       - '.github/workflows/build-upload-android.yml'
   workflow_dispatch:
     inputs:
-      publish_stable:
-        description: 'Publish a stable GitHub Release after the APK build succeeds'
-        required: false
-        type: boolean
-        default: false
+      release_type:
+        description: 'Choose the GitHub Release channel'
+        required: true
+        type: choice
+        options:
+          - prerelease
+          - stable
+        default: prerelease
 
 permissions:
   contents: write
 
 concurrency:
-  group: kirinlist-stable-release
+  group: kirinlist-android-release
   cancel-in-progress: false
 
 jobs:
@@ -125,23 +128,14 @@ jobs:
       - name: Build signed Android release APK
         run: bundle exec fastlane release
 
-      - name: Upload signed APK as workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: KirinList-v${{ steps.get_version.outputs.version }}-signed-apk
-          path: app/build/outputs/apk/foss/release/*.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Publish stable GitHub Release
-        if: (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')) || (github.event_name == 'workflow_dispatch' && inputs.publish_stable)
+      - name: Publish APK directly to GitHub Releases
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.get_version.outputs.version }}
           target_commitish: ${{ github.sha }}
           name: KirinList v${{ steps.get_version.outputs.version }}
-          prerelease: false
-          make_latest: true
+          prerelease: ${{ (github.event_name == 'workflow_dispatch' && inputs.release_type != 'stable') || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'release:')) }}
+          make_latest: ${{ (github.event_name == 'workflow_dispatch' && inputs.release_type == 'stable') || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')) }}
           body_path: ${{ steps.validate_notes.outputs.file }}
           files: app/build/outputs/apk/foss/release/*.apk
           fail_on_unmatched_files: true
@@ -150,7 +144,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Remove legacy AniHyou-prefixed APK assets
-        if: (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')) || (github.event_name == 'workflow_dispatch' && inputs.publish_stable)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.get_version.outputs.version }}
