@@ -169,10 +169,10 @@ class UserMediaListViewModel(
                 increment = increment,
                 total = entry.duration()
             ).collectLatest { result ->
+                if (result is DataResult.Success && result.data != null) {
+                    onUpdateListEntry(result.data!!.basicMediaListEntry)
+                }
                 mutableUiState.update {
-                    if (result is DataResult.Success && result.data != null) {
-                        onUpdateListEntry(result.data!!.basicMediaListEntry)
-                    }
                     result.toUiState().copy(isLoadingPlusOne = result is DataResult.Loading)
                 }
             }
