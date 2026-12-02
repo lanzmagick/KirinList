@@ -414,6 +414,7 @@ private fun LazyListTablet(
             ListStyle.STANDARD -> {
                 items(
                     items = mediaList,
+                    key = { it.mediaId },
                     contentType = { it.basicMediaListEntry }
                 ) { item ->
                     StandardUserMediaListItem(
@@ -436,6 +437,7 @@ private fun LazyListTablet(
             ListStyle.COMPACT -> {
                 items(
                     items = mediaList,
+                    key = { it.mediaId },
                     contentType = { it.basicMediaListEntry }
                 ) { item ->
                     CompactUserMediaListItem(
@@ -458,6 +460,7 @@ private fun LazyListTablet(
             ListStyle.MINIMAL -> {
                 items(
                     items = mediaList,
+                    key = { it.mediaId },
                     contentType = { it.basicMediaListEntry }
                 ) { item ->
                     MinimalUserMediaListItem(
@@ -524,6 +527,7 @@ private fun LazyListPhone(
             ListStyle.STANDARD -> {
                 items(
                     items = mediaList,
+                    key = { it.mediaId },
                     contentType = { it.basicMediaListEntry }
                 ) { item ->
                     StandardUserMediaListItem(
@@ -547,6 +551,7 @@ private fun LazyListPhone(
             ListStyle.COMPACT -> {
                 items(
                     items = mediaList,
+                    key = { it.mediaId },
                     contentType = { it.basicMediaListEntry }
                 ) { item ->
                     CompactUserMediaListItem(
@@ -570,6 +575,7 @@ private fun LazyListPhone(
             ListStyle.MINIMAL -> {
                 items(
                     items = mediaList,
+                    key = { it.mediaId },
                     contentType = { it.basicMediaListEntry }
                 ) { item ->
                     MinimalUserMediaListItem(
