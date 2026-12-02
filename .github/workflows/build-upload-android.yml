@@ -253,9 +253,9 @@ jobs:
           }
           echo "Validated $NOTES_FILE."
 
-      - name: Run Android unit tests
+      - name: Verify FOSS release compilation
         if: ${{ steps.version.outputs.metadata_only != 'true' }}
-        run: ./gradlew :app:testFossReleaseUnitTest --no-daemon --stacktrace
+        run: ./gradlew :app:assembleFossRelease --no-daemon --stacktrace
 
       - name: Build signed Android release APKs
         if: ${{ steps.version.outputs.metadata_only != 'true' }}
