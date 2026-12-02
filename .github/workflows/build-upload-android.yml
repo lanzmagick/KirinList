@@ -1,41 +1,58 @@
-name: KirinList Android Release
+name: KirinList Release
+run-name: ${{ inputs.run_title != '' && format('{0} — {1}', inputs.release_channel == 'prerelease' && 'Pre-release' || 'Stable', inputs.run_title) || (inputs.release_channel == 'prerelease' && 'Publish KirinList Pre-release' || (inputs.release_channel == 'stable' && 'Publish KirinList Stable' || github.event.head_commit.message || 'Publish KirinList Release')) }}
 
 on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish the signed build directly to GitHub Releases after checks pass"
+        required: true
+        default: true
+        type: boolean
+      release_channel:
+        description: "Choose Pre-release for testing, then manually promote it to Stable when ready"
+        required: true
+        default: "prerelease"
+        type: choice
+        options:
+          - stable
+          - prerelease
+      run_title:
+        description: "Optional custom title shown in the GitHub Actions run list only"
+        required: false
+        default: ""
+        type: string
+
   push:
     branches:
       - master
     paths:
-      - 'version.kt'
-      - 'app/build.gradle.kts'
-      - '.github/workflows/build-upload-android.yml'
-  workflow_dispatch:
-    inputs:
-      release_type:
-        description: 'Choose the GitHub Release channel'
-        required: true
-        type: choice
-        options:
-          - prerelease
-          - stable
-        default: prerelease
+      - '.github/triggers/release.trigger'
+      - '.github/triggers/prerelease.trigger'
 
 permissions:
   contents: write
 
+# Temporary cancel-in-progress=true is used for this one migration run
+# to supersede the older artifact-based run. It is reset to false after that.
 concurrency:
   group: kirinlist-android-release
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
-  build:
+  release:
+    name: Build and Publish KirinList
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: write
 
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Set up Ruby and install Fastlane dependencies
         uses: ruby/setup-ruby@v1
@@ -83,70 +100,252 @@ jobs:
         run: echo "y" | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager "build-tools;34.0.0"
 
       - name: Set up JDK
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v4
         with:
-          java-version: 17
-          distribution: temurin
+          java-version: "17"
+          distribution: "temurin"
+          cache: gradle
 
-      - name: Extract version
-        id: get_version
-        shell: bash
+      - name: Grant execute permission
+        run: chmod +x gradlew
+
+      - name: Resolve release channel
+        id: channel
+        shell: python
+        env:
+          INPUT_RELEASE_CHANNEL: ${{ inputs.release_channel }}
         run: |
-          set -euo pipefail
-          VERSION=$(sed -n 's/^[[:space:]]*const val NAME = "\([^"]*\)".*/\1/p' version.kt | head -n 1)
-          CODE=$(sed -n 's/^[[:space:]]*const val CODE = \([0-9][0-9]*\).*/\1/p' version.kt | head -n 1)
-          [[ -n "$VERSION" && -n "$CODE" ]] || {
-            echo "::error::Could not read NAME and CODE from version.kt."
-            exit 1
-          }
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || {
-            echo "::error::Stable versions must use a plain numeric version without prerelease suffixes."
-            exit 1
-          }
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          import os
+          import subprocess
 
-      - name: Validate versioned release notes
-        id: validate_notes
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+          channel = (os.environ.get("INPUT_RELEASE_CHANNEL") or "prerelease").strip().lower()
+
+          if event_name == "push":
+              changed = set(
+                  subprocess.check_output(
+                      ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", os.environ["GITHUB_SHA"]],
+                      text=True,
+                  ).splitlines()
+              )
+              stable_trigger = ".github/triggers/release.trigger" in changed
+              prerelease_trigger = ".github/triggers/prerelease.trigger" in changed
+
+              if stable_trigger and prerelease_trigger:
+                  raise SystemExit("Stable and Pre-release trigger files changed in the same push")
+              if prerelease_trigger:
+                  channel = "prerelease"
+              elif stable_trigger:
+                  channel = "stable"
+              else:
+                  raise SystemExit("No recognized KirinList release trigger file changed")
+
+          if channel not in {"stable", "prerelease"}:
+              raise SystemExit(f"Unsupported release channel: {channel}")
+
+          prerelease = channel == "prerelease"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"channel={channel}\n")
+              out.write(f"prerelease={'true' if prerelease else 'false'}\n")
+              out.write(f"make_latest={'false' if prerelease else 'true'}\n")
+
+          print(f"KirinList release channel: {channel}")
+
+      - name: Resolve current KirinList version and release transition
+        id: version
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_CHANNEL: ${{ steps.channel.outputs.channel }}
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          version_source = Path("version.kt").read_text(encoding="utf-8")
+
+          version_match = re.search(r'const val NAME = "([^"]+)"', version_source)
+          code_match = re.search(r'const val CODE = (\d+)', version_source)
+          if not version_match or not code_match:
+              raise SystemExit("Could not read NAME and CODE from version.kt")
+
+          version = version_match.group(1)
+          version_code = code_match.group(1)
+          if not re.fullmatch(r"\d+\.\d+\.\d+(?:\.\d+)?", version):
+              raise SystemExit(f"Invalid numeric KirinList version: {version}")
+
+          tag = version
+          releases = json.loads(
+              subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/releases?per_page=100"],
+                  text=True,
+              )
+          )
+          existing = next(
+              (
+                  release for release in releases
+                  if release.get("tag_name") == tag and not release.get("draft")
+              ),
+              None,
+          )
+
+          channel = os.environ["RELEASE_CHANNEL"]
+          promote_only = bool(existing and channel == "stable" and existing.get("prerelease"))
+          demote_only = bool(existing and channel == "prerelease" and not existing.get("prerelease"))
+          already_published = bool(
+              existing
+              and (
+                  (channel == "stable" and not existing.get("prerelease"))
+                  or (channel == "prerelease" and existing.get("prerelease"))
+              )
+          )
+          metadata_only = promote_only or demote_only or already_published
+          release_id = str(existing["id"]) if existing else ""
+
+          fallback_stable = None
+          if demote_only:
+              stable_candidates = [
+                  release for release in releases
+                  if not release.get("draft")
+                  and not release.get("prerelease")
+                  and release.get("tag_name") != tag
+              ]
+              fallback_stable = stable_candidates[0] if stable_candidates else None
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={version}\n")
+              out.write(f"version_code={version_code}\n")
+              out.write(f"tag={tag}\n")
+              out.write(f"release_id={release_id}\n")
+              out.write(f"fallback_stable_release_id={str(fallback_stable['id']) if fallback_stable else ''}\n")
+              out.write(f"promote_only={'true' if promote_only else 'false'}\n")
+              out.write(f"demote_only={'true' if demote_only else 'false'}\n")
+              out.write(f"already_published={'true' if already_published else 'false'}\n")
+              out.write(f"metadata_only={'true' if metadata_only else 'false'}\n")
+
+          print(f"KirinList version: {version} (code {version_code})")
+          if promote_only:
+              print("Existing Pre-release found: promote its release page to Stable without rebuilding.")
+          elif demote_only:
+              print("Existing Stable found: move its release page back to Pre-release without rebuilding.")
+          elif already_published:
+              print(f"This version is already published in the {channel} channel; no duplicate release will be created.")
+          else:
+              print(f"New {channel} APK build will be published under tag {tag}.")
+
+      - name: Validate release notes
+        if: ${{ (github.event_name == 'push' || inputs.publish_release) && steps.version.outputs.metadata_only != 'true' }}
         shell: bash
         env:
-          VERSION: ${{ steps.get_version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           NOTES_FILE="release-notes/v${VERSION}.md"
-          if [[ ! -s "$NOTES_FILE" ]]; then
-            echo "::error::Missing release notes: $NOTES_FILE"
+          [[ -s "$NOTES_FILE" ]] || {
+            echo "::error::Release notes are missing: $NOTES_FILE"
             exit 1
-          fi
-          if ! grep -Fxq "# KirinList v${VERSION}" "$NOTES_FILE"; then
+          }
+          grep -Fxq "# KirinList v${VERSION}" "$NOTES_FILE" || {
             echo "::error::Release notes heading must be '# KirinList v${VERSION}'."
             exit 1
-          fi
-          echo "file=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+          }
           echo "Validated $NOTES_FILE."
 
-      - name: Build signed Android release APK
+      - name: Run Android unit tests
+        if: ${{ steps.version.outputs.metadata_only != 'true' }}
+        run: ./gradlew :app:testFossReleaseUnitTest --no-daemon --stacktrace
+
+      - name: Build signed Android release APKs
+        if: ${{ steps.version.outputs.metadata_only != 'true' }}
         run: bundle exec fastlane release
 
-      - name: Publish APK directly to GitHub Releases
-        uses: softprops/action-gh-release@v3
+      - name: Prepare Pre-release notes
+        if: ${{ (github.event_name == 'push' || inputs.publish_release) && steps.channel.outputs.channel == 'prerelease' && steps.version.outputs.metadata_only != 'true' }}
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_NOTES: release-notes/v${{ steps.version.outputs.version }}.md
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### KirinList Pre-release testing build"
+            echo
+            echo "This signed APK is published for device testing. After testing, use the same workflow with the Stable channel to promote this exact release without rebuilding."
+            echo
+            cat "$RELEASE_NOTES"
+          } > "$RUNNER_TEMP/kirinlist-prerelease-notes.md"
+
+      - name: Promote tested Pre-release to Stable
+        if: ${{ (github.event_name == 'push' || inputs.publish_release) && steps.version.outputs.promote_only == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.version.outputs.release_id }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_NOTES_PATH: release-notes/v${{ steps.version.outputs.version }}.md
+        run: |
+          set -euo pipefail
+          [[ -n "$RELEASE_ID" ]] || {
+            echo "::error::Promotion requested without an existing GitHub Release id."
+            exit 1
+          }
+          [[ -s "$RELEASE_NOTES_PATH" ]] || {
+            echo "::error::Stable release notes are missing: $RELEASE_NOTES_PATH"
+            exit 1
+          }
+          RELEASE_BODY="$(cat "$RELEASE_NOTES_PATH")"
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F prerelease=false -f make_latest=true -f body="$RELEASE_BODY" >/dev/null
+          echo "Promoted KirinList v$RELEASE_VERSION to Stable without rebuilding APKs."
+
+      - name: Move Stable release back to Pre-release
+        if: ${{ (github.event_name == 'push' || inputs.publish_release) && steps.version.outputs.demote_only == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.version.outputs.release_id }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          FALLBACK_STABLE_RELEASE_ID: ${{ steps.version.outputs.fallback_stable_release_id }}
+        run: |
+          set -euo pipefail
+          [[ -n "$RELEASE_ID" ]] || {
+            echo "::error::Demotion requested without an existing GitHub Release id."
+            exit 1
+          }
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F prerelease=true -f make_latest=false >/dev/null
+          if [[ -n "$FALLBACK_STABLE_RELEASE_ID" ]]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$FALLBACK_STABLE_RELEASE_ID" \
+              -f make_latest=true >/dev/null
+          fi
+          echo "Moved KirinList v$RELEASE_VERSION back to Pre-release without rebuilding APKs."
+
+      - name: Publish KirinList GitHub Release
+        if: ${{ (github.event_name == 'push' || inputs.publish_release) && steps.version.outputs.metadata_only != 'true' }}
+        uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.get_version.outputs.version }}
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: KirinList v${{ steps.version.outputs.version }}
           target_commitish: ${{ github.sha }}
-          name: KirinList v${{ steps.get_version.outputs.version }}
-          prerelease: ${{ (github.event_name == 'workflow_dispatch' && inputs.release_type != 'stable') || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'release:')) }}
-          make_latest: ${{ (github.event_name == 'workflow_dispatch' && inputs.release_type == 'stable') || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'release:')) }}
-          body_path: ${{ steps.validate_notes.outputs.file }}
-          files: app/build/outputs/apk/foss/release/*.apk
+          body_path: ${{ steps.channel.outputs.channel == 'prerelease' && format('{0}/kirinlist-prerelease-notes.md', runner.temp) || format('release-notes/v{0}.md', steps.version.outputs.version) }}
+          prerelease: ${{ steps.channel.outputs.prerelease }}
+          make_latest: ${{ steps.channel.outputs.make_latest }}
           fail_on_unmatched_files: true
           overwrite_files: true
+          files: app/build/outputs/apk/foss/release/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Remove legacy AniHyou-prefixed APK assets
+        if: ${{ (github.event_name == 'push' || inputs.publish_release) && steps.version.outputs.metadata_only != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.get_version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -155,3 +354,11 @@ jobs:
             gh release delete-asset "$VERSION" "$asset" --repo "$GITHUB_REPOSITORY" --yes
             echo "Removed old APK filename: $asset"
           done < <(gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+
+      - name: Remove signing material
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/KirinList-release.jks"
+          rm -f "$RUNNER_TEMP/KirinList-signing-check.p12"
+          rm -f "$RUNNER_TEMP/KirinList-signing-check.log"
