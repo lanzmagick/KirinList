@@ -224,7 +224,13 @@ class UserMediaListViewModel(
                                         )
                                     }
                                 } else {
-                                    list[index] = newEntry
+                                    if (sort == MediaListSort.UPDATED_TIME_DESC) {
+                                        // Keep repeated +1 updates at the top when AniList returns the same updatedAt second.
+                                        list.removeAt(index)
+                                        list.add(0, newEntry)
+                                    } else {
+                                        list[index] = newEntry
+                                    }
                                 }
                             }
                     } else {
