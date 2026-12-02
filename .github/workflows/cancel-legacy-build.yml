@@ -1,0 +1,25 @@
+name: Cancel Superseded KirinList Build
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - '.github/triggers/cancel-legacy-build.trigger'
+
+permissions:
+  actions: write
+
+jobs:
+  cancel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Cancel obsolete artifact-only run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: "46865684852"
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/cancel"
+          echo "Cancellation requested for obsolete artifact-only run #10."
