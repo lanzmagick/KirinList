@@ -33,11 +33,9 @@ on:
 permissions:
   contents: write
 
-# Temporary cancel-in-progress=true is used for this one migration run
-# to supersede the older artifact-based run. It is reset to false after that.
 concurrency:
-  group: kirinlist-android-release
-  cancel-in-progress: true
+  group: kirinlist-release
+  cancel-in-progress: false
 
 jobs:
   release:
