@@ -194,51 +194,100 @@ class UserMediaListViewModel(
                     val list = if (selectedListName != null) {
                         lists[selectedListName]?.toMutableList() ?: return
                     } else entries
-                    if (newListEntry != null) {
-                        list.indexOfFirstOrNull { it.mediaId == selectedItem.mediaId }
-                            ?.let { index ->
-                                val oldValue = list[index]
-                                val newEntry = oldValue.copy(basicMediaListEntry = newListEntry)
-                                if (newListEntry.status != oldValue.basicMediaListEntry.status) {
-                                    list.removeAt(index)
-                                    newListEntry.status?.let { status ->
-                                        oldValue.media?.format?.let { mediaFormat ->
-                                            oldValue.media?.basicMediaDetails?.type?.let { mediaType ->
-                                                findListForEntry(status, mediaType, mediaFormat)
-                                                    ?.let { newList ->
-                                                        lists[newList] =
-                                                            lists[newList].orEmpty()
-                                                                .plus(newEntry)
-                                                    }
-                                            }
-                                        }
-                                    }
+                    val foundIndex = list.indexOfFirst { it.mediaId == selectedItem.mediaId }
+                    if (foundIndex == -1) return
 
-                                    val openSetScoreDialog =
-                                        newListEntry.status == MediaListStatus.COMPLETED
-                                                && newListEntry.score.isNullOrZero()
-                                    mutableUiState.update {
-                                        it.copy(
-                                            openSetScoreDialog = openSetScoreDialog,
-                                            selectedItem = newEntry
-                                        )
-                                    }
-                                } else {
-                                    if (sort == MediaListSort.UPDATED_TIME_DESC) {
-                                        // Keep repeated +1 updates at the top when AniList returns the same updatedAt second.
-                                        list.removeAt(index)
-                                        list.add(0, newEntry)
-                                    } else {
-                                        list[index] = newEntry
+                    if (newListEntry == null) {
+                        list.removeAt(foundIndex)
+                    } else {
+                        val oldValue = list[foundIndex]
+                        val newEntry = oldValue.copy(basicMediaListEntry = newListEntry)
+                        val statusChanged =
+                            newListEntry.status != oldValue.basicMediaListEntry.status
+
+                        if (statusChanged) {
+                            // A status change moves the entry to its new list, as before.
+                            list.removeAt(foundIndex)
+                            newListEntry.status?.let { status ->
+                                oldValue.media?.format?.let { mediaFormat ->
+                                    oldValue.media?.basicMediaDetails?.type?.let { mediaType ->
+                                        findListForEntry(status, mediaType, mediaFormat)
+                                            ?.let { newList ->
+                                                lists[newList] =
+                                                    lists[newList].orEmpty().plus(newEntry)
+                                            }
                                     }
                                 }
                             }
-                    } else {
-                        list.remove(selectedItem)
+
+                            val openSetScoreDialog =
+                                newListEntry.status == MediaListStatus.COMPLETED
+                                        && newListEntry.score.isNullOrZero()
+                            mutableUiState.update {
+                                it.copy(
+                                    openSetScoreDialog = openSetScoreDialog,
+                                    selectedItem = newEntry
+                                )
+                            }
+                        } else {
+                            // A progress-only update changes the entry at its current index.
+                            // Do not rerun sorting here: keep the same row in the same position.
+                            list[foundIndex] = newEntry
+                            mutableUiState.update { state ->
+                                if (selectedListName != null) {
+                                    state.lists[selectedListName] = list
+                                }
+
+                                // Keep cached lists in sync without changing their order.
+                                state.lists.keys.toList().forEach { listName ->
+                                    val cachedList = state.lists[listName].orEmpty()
+                                    val cachedIndex = cachedList.indexOfFirst {
+                                        it.mediaId == newEntry.mediaId
+                                    }
+                                    if (cachedIndex != -1) {
+                                        state.lists[listName] = cachedList.toMutableList().apply {
+                                            this[cachedIndex] = newEntry
+                                        }
+                                    }
+                                }
+
+                                // Keep the currently displayed list and its manga/novel partitions
+                                // in sync with the same updated item.
+                                val entryIndex = state.entries.indexOfFirst {
+                                    it.mediaId == newEntry.mediaId
+                                }
+                                if (entryIndex != -1) state.entries[entryIndex] = newEntry
+
+                                val mangaIndex = state.mangaEntries.indexOfFirst {
+                                    it.mediaId == newEntry.mediaId
+                                }
+                                if (mangaIndex != -1) state.mangaEntries[mangaIndex] = newEntry
+
+                                val novelIndex = state.novelEntries.indexOfFirst {
+                                    it.mediaId == newEntry.mediaId
+                                }
+                                if (novelIndex != -1) state.novelEntries[novelIndex] = newEntry
+
+                                val updatedCache = state.filteredEntriesCache.map { (entry, score) ->
+                                    if (entry.mediaId == newEntry.mediaId) newEntry to score
+                                    else entry to score
+                                }
+                                state.copy(
+                                    selectedItem = newEntry,
+                                    filteredEntriesCache = updatedCache
+                                )
+                            }
+                        }
                     }
+
                     if (selectedListName != null) {
                         lists[selectedListName] = list
-                        onChangeList(selectedListName)
+                        // Refresh/re-sort only when the item actually changes list status.
+                        if (newListEntry == null ||
+                            newListEntry.status != selectedItem.basicMediaListEntry.status
+                        ) {
+                            onChangeList(selectedListName)
+                        }
                     }
                 }
             }
