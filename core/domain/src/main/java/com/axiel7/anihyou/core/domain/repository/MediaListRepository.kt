@@ -105,6 +105,11 @@ class MediaListRepository (
             isPlanning -> MediaListStatus.CURRENT
             else -> null
         }
+        val previousProgress = if (entry.isUsingVolumeProgress()) {
+            entry.progressVolumes
+        } else {
+            entry.progress
+        }
         return updateEntry(
             oldEntry = entry,
             mediaId = entry.mediaId,
@@ -113,7 +118,7 @@ class MediaListRepository (
             status = newStatus,
             startedAt = LocalDate.now().takeIf {
                 (!isRepeating || entry.startedAt?.fuzzyDate?.isNull() != false) &&
-                (isPlanning || !entry.progress.isGreaterThanZero())
+                (isPlanning || !previousProgress.isGreaterThanZero())
             }?.toFuzzyDate() ?: entry.startedAt?.fuzzyDate,
             completedAt = LocalDate.now().takeIf {
                 (!isRepeating || entry.completedAt?.fuzzyDate?.isNull() != false) && isMaxProgress
@@ -144,9 +149,14 @@ class MediaListRepository (
             isPlanning -> MediaListStatus.CURRENT
             else -> null
         }
+        val previousProgress = if (entry.isUsingVolumeProgress()) {
+            entry.progressVolumes
+        } else {
+            entry.progress
+        }
         val startedAt = LocalDate.now().takeIf {
             (!isRepeating || entry.startedAt?.fuzzyDate?.isNull() != false) &&
-                    (isPlanning || !entry.progress.isGreaterThanZero())
+                    (isPlanning || !previousProgress.isGreaterThanZero())
         }?.toFuzzyDate() ?: entry.startedAt?.fuzzyDate
         val completedAt = LocalDate.now().takeIf {
             (!isRepeating || entry.completedAt?.fuzzyDate?.isNull() != false) && isMaxProgress
