@@ -495,7 +495,10 @@ class UserMediaListViewModel(
         }
     }
 
-    private suspend fun updateSearchAndFilters(uiState: UserMediaListUiState) {
+    private suspend fun updateSearchAndFilters(
+        uiState: UserMediaListUiState,
+        preserveExistingOrder: Boolean = false,
+    ) {
         val newCache = withContext(Dispatchers.Default) {
             val queryText = uiState.query.trim().lowercase()
             val isQueryNotBlank = queryText.isNotBlank()
@@ -583,17 +586,31 @@ class UserMediaListViewModel(
         mutableUiState.updateAndGet {
             it.copy(filteredEntriesCache = newCache)
         }.also {
-            applySorting(it)
+            applySorting(it, preserveExistingOrder)
         }
     }
 
-    private suspend fun applySorting(uiState: UserMediaListUiState) {
+    private suspend fun applySorting(
+        uiState: UserMediaListUiState,
+        preserveExistingOrder: Boolean = false,
+    ) {
+        // Capture the current visible order before sorting on a background dispatcher.
+        val existingOrder = if (preserveExistingOrder) {
+            uiState.entries.mapIndexed { index, entry -> entry.mediaId to index }.toMap()
+        } else emptyMap()
+
         val finalSortedList = withContext(Dispatchers.Default) {
             val matchedEntries = uiState.filteredEntriesCache
             val isQueryNotBlank = uiState.query.trim().isNotBlank()
             val sortComparator = uiState.sort.comparator()
 
-            if (isQueryNotBlank && uiState.isFuzzySearchEnabled && !uiState.isSearchSortModified) {
+            if (preserveExistingOrder) {
+                // Cache writes can update updatedAt and reorder the full collection.
+                // For the same list membership, keep each existing entry in its current row.
+                matchedEntries.map { it.first }.sortedBy {
+                    existingOrder[it.mediaId] ?: Int.MAX_VALUE
+                }
+            } else if (isQueryNotBlank && uiState.isFuzzySearchEnabled && !uiState.isSearchSortModified) {
                 matchedEntries.sortedWith(
                     compareByDescending<Pair<CommonMediaListEntry, Int>> { it.second }
                         .then(Comparator { p1, p2 -> sortComparator.compare(p1.first, p2.first) })
@@ -817,6 +834,24 @@ class UserMediaListViewModel(
                     }
 
                     mutableUiState.update { uiState ->
+                        // A progress mutation writes the returned entry into Apollo's normalized
+                        // cache. The CacheFirst collection query can emit again as a result, even
+                        // though no anime was added or removed. In that case, don't let the
+                        // UPDATED_TIME_DESC comparator move every row around the updated item.
+                        // Explicit network refreshes and list membership changes still sort normally.
+                        val incomingListNames = processedLists.map { it.first }.toSet()
+                        val hasSameListMembership = uiState.lists.isNotEmpty() &&
+                                uiState.lists.keys == incomingListNames &&
+                                processedLists.all { (name, incomingEntries, _) ->
+                                    val previousIds = uiState.lists[name].orEmpty().map { it.mediaId }
+                                    val incomingIds = incomingEntries.map { it.mediaId }
+                                    previousIds.size == incomingIds.size &&
+                                            previousIds.toSet() == incomingIds.toSet()
+                                }
+                        val preserveExistingOrder = !uiState.fetchFromNetwork &&
+                                (result.currentPage == 1 || result.currentPage == null) &&
+                                hasSameListMembership
+
                         if (result.currentPage == 1 || result.currentPage == null) {
                             uiState.lists.clear()
                         }
@@ -829,7 +864,7 @@ class UserMediaListViewModel(
                             }
                         }
 
-                        updateSearchAndFilters(uiState)
+                        updateSearchAndFilters(uiState, preserveExistingOrder)
 
                         val loadMore = !hasNewEntries && result.hasNextPage
                         uiState.copy(
