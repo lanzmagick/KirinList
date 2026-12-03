@@ -121,6 +121,65 @@ class MediaListRepository (
         )
     }
 
+    /**
+     * Execute one progress update and return its server response directly.
+     *
+     * The list screen applies this response to the existing row before writing it
+     * to Apollo's normalized cache. This mirrors the in-place update flow used by
+     * KirinMaL and prevents a cache emission from winning the race against UI state.
+     */
+    suspend fun incrementProgressOnce(
+        entry: BasicMediaListEntry,
+        increment: Int = 1,
+        total: Int?
+    ): DataResult<UpdateEntryMutation.SaveMediaListEntry?> {
+        val newProgress = (entry.progressOrVolumes() ?: 0) + increment
+        val totalDuration = total.takeIf { it != 0 }
+        val isMaxProgress = totalDuration != null && newProgress >= totalDuration
+        val isPlanning = entry.status == MediaListStatus.PLANNING
+        val isRepeating = entry.status == MediaListStatus.REPEATING
+
+        val newStatus = when {
+            isMaxProgress -> MediaListStatus.COMPLETED
+            isPlanning -> MediaListStatus.CURRENT
+            else -> null
+        }
+        val startedAt = LocalDate.now().takeIf {
+            (!isRepeating || entry.startedAt?.fuzzyDate?.isNull() != false) &&
+                    (isPlanning || !entry.progress.isGreaterThanZero())
+        }?.toFuzzyDate() ?: entry.startedAt?.fuzzyDate
+        val completedAt = LocalDate.now().takeIf {
+            (!isRepeating || entry.completedAt?.fuzzyDate?.isNull() != false) && isMaxProgress
+        }?.toFuzzyDate() ?: entry.completedAt?.fuzzyDate
+
+        return api.updateEntryMutation(
+            mediaId = entry.mediaId,
+            status = newStatus.takeIf { it != entry.status },
+            score = null,
+            advancedScores = null,
+            progress = newProgress.takeIf { !entry.isUsingVolumeProgress() }
+                .takeIf { it != entry.progress },
+            progressVolumes = newProgress.takeIf { entry.isUsingVolumeProgress() }
+                .takeIf { it != entry.progressVolumes },
+            startedAt = startedAt?.toFuzzyDateInput(),
+            completedAt = completedAt?.toFuzzyDateInput(),
+            repeat = null,
+            private = null,
+            hiddenFromStatusLists = null,
+            notes = null,
+            priority = null
+        ).execute().asDataResult { it.SaveMediaListEntry }
+    }
+
+    /**
+     * Publish a successful progress mutation to Apollo only after the list screen
+     * has first applied the same result to its local row and stale-cache overlay.
+     */
+    suspend fun updateCachedEntry(entry: BasicMediaListEntry) {
+        _lastUpdatedEntry.emit(entry)
+        api.updateMediaListCache(entry)
+    }
+
     fun updateEntry(
         oldEntry: BasicMediaListEntry? = null,
         mediaId: Int,
