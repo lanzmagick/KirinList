@@ -169,18 +169,32 @@ class UserMediaListViewModel(
 
     override fun onClickPlusOne(increment: Int, entry: CommonMediaListEntry) {
         viewModelScope.launch {
-            mutableUiState.update { it.copy(selectedItem = entry, isLoadingPlusOne = true) }
-            mediaListRepository.incrementProgress(
-                entry = entry.basicMediaListEntry,
-                increment = increment,
-                total = entry.duration()
-            ).collectLatest { result ->
-                if (result is DataResult.Success && result.data != null) {
-                    onUpdateListEntry(result.data!!.basicMediaListEntry)
+            mutableUiState.update {
+                it.copy(selectedItem = entry, isLoadingPlusOne = true)
+            }
+            try {
+                when (val result = mediaListRepository.incrementProgressOnce(
+                    entry = entry.basicMediaListEntry,
+                    increment = increment,
+                    total = entry.duration()
+                )) {
+                    is DataResult.Success -> {
+                        result.data?.basicMediaListEntry?.let { updatedEntry ->
+                            // Apply the server result to this exact row before publishing it
+                            // to Apollo. The cache observer then sees the local overlay first.
+                            applyListEntryUpdate(entry, updatedEntry)
+                            mediaListRepository.updateCachedEntry(updatedEntry)
+                        }
+                    }
+
+                    is DataResult.Error -> {
+                        mutableUiState.update { it.setError(result.message) }
+                    }
+
+                    DataResult.Loading -> Unit
                 }
-                mutableUiState.update {
-                    result.toUiState().copy(isLoadingPlusOne = result is DataResult.Loading)
-                }
+            } finally {
+                mutableUiState.update { it.copy(isLoadingPlusOne = false) }
             }
         }
     }
@@ -194,107 +208,126 @@ class UserMediaListViewModel(
     }
 
     override fun onUpdateListEntry(newListEntry: BasicMediaListEntry?) {
+        mutableUiState.value.selectedItem?.let { selectedItem ->
+            applyListEntryUpdate(selectedItem, newListEntry)
+        }
+    }
+
+    /**
+     * Apply a server result to the original media row, not whichever item happens
+     * to be selected when the network request finishes. Progress-only changes stay
+     * at the same index; only a real list-status change moves the row.
+     */
+    private fun applyListEntryUpdate(
+        sourceItem: CommonMediaListEntry,
+        newListEntry: BasicMediaListEntry?
+    ) {
         newListEntry?.let { locallyUpdatedEntries[it.mediaId] = it }
         mutableUiState.value.run {
-            selectedItem?.let { selectedItem ->
-                if (selectedItem.basicMediaListEntry != newListEntry) {
-                    val list = if (selectedListName != null) {
-                        lists[selectedListName]?.toMutableList() ?: return
-                    } else entries
-                    val foundIndex = list.indexOfFirst { it.mediaId == selectedItem.mediaId }
-                    if (foundIndex == -1) return
+            if (sourceItem.basicMediaListEntry != newListEntry) {
+                val targetListName = selectedListName
+                val list = if (targetListName != null) {
+                    lists[targetListName]?.toMutableList() ?: return
+                } else {
+                    entries
+                }
+                val foundIndex = list.indexOfFirst { it.mediaId == sourceItem.mediaId }
+                if (foundIndex == -1) return
 
-                    if (newListEntry == null) {
+                if (newListEntry == null) {
+                    list.removeAt(foundIndex)
+                } else {
+                    val oldValue = list[foundIndex]
+                    val newEntry = oldValue.copy(basicMediaListEntry = newListEntry)
+                    val statusChanged =
+                        newListEntry.status != oldValue.basicMediaListEntry.status
+
+                    if (statusChanged) {
+                        // Match KirinMaL: an item that leaves this status list is removed.
                         list.removeAt(foundIndex)
-                    } else {
-                        val oldValue = list[foundIndex]
-                        val newEntry = oldValue.copy(basicMediaListEntry = newListEntry)
-                        val statusChanged =
-                            newListEntry.status != oldValue.basicMediaListEntry.status
-
-                        if (statusChanged) {
-                            // A status change moves the entry to its new list, as before.
-                            list.removeAt(foundIndex)
-                            newListEntry.status?.let { status ->
-                                oldValue.media?.format?.let { mediaFormat ->
-                                    oldValue.media?.basicMediaDetails?.type?.let { mediaType ->
-                                        findListForEntry(status, mediaType, mediaFormat)
-                                            ?.let { newList ->
-                                                lists[newList] =
-                                                    lists[newList].orEmpty().plus(newEntry)
-                                            }
-                                    }
-                                }
-                            }
-
-                            val openSetScoreDialog =
-                                newListEntry.status == MediaListStatus.COMPLETED
-                                        && newListEntry.score.isNullOrZero()
-                            mutableUiState.update {
-                                it.copy(
-                                    openSetScoreDialog = openSetScoreDialog,
-                                    selectedItem = newEntry
-                                )
-                            }
-                        } else {
-                            // A progress-only update changes the entry at its current index.
-                            // Do not rerun sorting here: keep the same row in the same position.
-                            list[foundIndex] = newEntry
-                            mutableUiState.update { state ->
-                                if (selectedListName != null) {
-                                    state.lists[selectedListName] = list
-                                }
-
-                                // Keep cached lists in sync without changing their order.
-                                state.lists.keys.toList().forEach { listName ->
-                                    val cachedList = state.lists[listName].orEmpty()
-                                    val cachedIndex = cachedList.indexOfFirst {
-                                        it.mediaId == newEntry.mediaId
-                                    }
-                                    if (cachedIndex != -1) {
-                                        state.lists[listName] = cachedList.toMutableList().apply {
-                                            this[cachedIndex] = newEntry
+                        newListEntry.status?.let { status ->
+                            oldValue.media?.format?.let { mediaFormat ->
+                                oldValue.media?.basicMediaDetails?.type?.let { mediaType ->
+                                    findListForEntry(status, mediaType, mediaFormat)
+                                        ?.let { newList ->
+                                            lists[newList] =
+                                                lists[newList].orEmpty().plus(newEntry)
                                         }
+                                }
+                            }
+                        }
+
+                        val openSetScoreDialog =
+                            newListEntry.status == MediaListStatus.COMPLETED
+                                    && newListEntry.score.isNullOrZero()
+                        mutableUiState.update { state ->
+                            state.copy(
+                                openSetScoreDialog = openSetScoreDialog,
+                                selectedItem = if (
+                                    state.selectedItem?.mediaId == sourceItem.mediaId ||
+                                    openSetScoreDialog
+                                ) newEntry else state.selectedItem
+                            )
+                        }
+                    } else {
+                        // KirinMaL updates the existing list element in place after success.
+                        // Keep every cached/displayed representation at that same position.
+                        list[foundIndex] = newEntry
+                        mutableUiState.update { state ->
+                            if (targetListName != null) {
+                                state.lists[targetListName] = list
+                            }
+
+                            state.lists.keys.toList().forEach { listName ->
+                                val cachedList = state.lists[listName].orEmpty()
+                                val cachedIndex = cachedList.indexOfFirst {
+                                    it.mediaId == newEntry.mediaId
+                                }
+                                if (cachedIndex != -1) {
+                                    state.lists[listName] = cachedList.toMutableList().apply {
+                                        this[cachedIndex] = newEntry
                                     }
                                 }
-
-                                // Keep the currently displayed list and its manga/novel partitions
-                                // in sync with the same updated item.
-                                val entryIndex = state.entries.indexOfFirst {
-                                    it.mediaId == newEntry.mediaId
-                                }
-                                if (entryIndex != -1) state.entries[entryIndex] = newEntry
-
-                                val mangaIndex = state.mangaEntries.indexOfFirst {
-                                    it.mediaId == newEntry.mediaId
-                                }
-                                if (mangaIndex != -1) state.mangaEntries[mangaIndex] = newEntry
-
-                                val novelIndex = state.novelEntries.indexOfFirst {
-                                    it.mediaId == newEntry.mediaId
-                                }
-                                if (novelIndex != -1) state.novelEntries[novelIndex] = newEntry
-
-                                val updatedCache = state.filteredEntriesCache.map { (entry, score) ->
-                                    if (entry.mediaId == newEntry.mediaId) newEntry to score
-                                    else entry to score
-                                }
-                                state.copy(
-                                    selectedItem = newEntry,
-                                    filteredEntriesCache = updatedCache
-                                )
                             }
+
+                            val entryIndex = state.entries.indexOfFirst {
+                                it.mediaId == newEntry.mediaId
+                            }
+                            if (entryIndex != -1) state.entries[entryIndex] = newEntry
+
+                            val mangaIndex = state.mangaEntries.indexOfFirst {
+                                it.mediaId == newEntry.mediaId
+                            }
+                            if (mangaIndex != -1) state.mangaEntries[mangaIndex] = newEntry
+
+                            val novelIndex = state.novelEntries.indexOfFirst {
+                                it.mediaId == newEntry.mediaId
+                            }
+                            if (novelIndex != -1) state.novelEntries[novelIndex] = newEntry
+
+                            val updatedCache = state.filteredEntriesCache.map { (entry, score) ->
+                                if (entry.mediaId == newEntry.mediaId) newEntry to score
+                                else entry to score
+                            }
+                            state.copy(
+                                selectedItem = if (state.selectedItem?.mediaId == sourceItem.mediaId) {
+                                    newEntry
+                                } else {
+                                    state.selectedItem
+                                },
+                                filteredEntriesCache = updatedCache
+                            )
                         }
                     }
+                }
 
-                    if (selectedListName != null) {
-                        lists[selectedListName] = list
-                        // Refresh/re-sort only when the item actually changes list status.
-                        if (newListEntry == null ||
-                            newListEntry.status != selectedItem.basicMediaListEntry.status
-                        ) {
-                            onChangeList(selectedListName)
-                        }
+                if (targetListName != null) {
+                    lists[targetListName] = list
+                    // Refresh/re-sort only when the entry changes list membership.
+                    if (newListEntry == null ||
+                        newListEntry.status != sourceItem.basicMediaListEntry.status
+                    ) {
+                        onChangeList(targetListName)
                     }
                 }
             }
