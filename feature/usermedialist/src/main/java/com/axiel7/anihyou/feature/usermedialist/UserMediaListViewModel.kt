@@ -324,12 +324,13 @@ class UserMediaListViewModel(
 
                 if (targetListName != null) {
                     lists[targetListName] = list
-                    // Refresh/re-sort only when the entry changes list membership.
-                    if (newListEntry == null ||
-                        newListEntry.status != sourceItem.basicMediaListEntry.status
-                    ) {
-                        onChangeList(targetListName)
-                    }
+                }
+                // Refresh/re-sort only when the entry changes list membership. This
+                // also rebuilds the flattened "All" list when targetListName is null.
+                if (newListEntry == null ||
+                    newListEntry.status != sourceItem.basicMediaListEntry.status
+                ) {
+                    onChangeList(targetListName)
                 }
             }
         }
