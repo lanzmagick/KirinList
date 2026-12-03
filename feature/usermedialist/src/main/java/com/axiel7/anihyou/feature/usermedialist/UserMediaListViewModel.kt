@@ -53,6 +53,7 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.annotation.InjectedParam
+import java.util.concurrent.ConcurrentHashMap
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class UserMediaListViewModel(
@@ -82,6 +83,10 @@ class UserMediaListViewModel(
         .filterNotNull()
 
     private val titleLanguage = defaultPreferencesRepository.titleLanguage
+
+    // Keep successful mutation results authoritative over delayed/stale cache emissions
+    // for the lifetime of this list screen. An explicit user refresh clears this overlay.
+    private val locallyUpdatedEntries = ConcurrentHashMap<Int, BasicMediaListEntry>()
 
     override fun setScoreFormat(value: ScoreFormat) {
         mutableUiState.update { it.copy(scoreFormat = value) }
@@ -153,6 +158,7 @@ class UserMediaListViewModel(
     }
 
     override fun refreshList() {
+        locallyUpdatedEntries.clear()
         mutableUiState.update {
             it.copy(
                 fetchFromNetwork = true,
@@ -188,6 +194,7 @@ class UserMediaListViewModel(
     }
 
     override fun onUpdateListEntry(newListEntry: BasicMediaListEntry?) {
+        newListEntry?.let { locallyUpdatedEntries[it.mediaId] = it }
         mutableUiState.value.run {
             selectedItem?.let { selectedItem ->
                 if (selectedItem.basicMediaListEntry != newListEntry) {
@@ -826,8 +833,14 @@ class UserMediaListViewModel(
                     val processedLists = withContext(Dispatchers.IO) {
                         result.list.mapNotNull { list ->
                             list?.name?.let { name ->
-                                var entries =
-                                    list.entries?.mapNotNull { it?.commonMediaListEntry }.orEmpty()
+                                val entries = list.entries
+                                    ?.mapNotNull { it?.commonMediaListEntry }
+                                    .orEmpty()
+                                    .map { entry ->
+                                        locallyUpdatedEntries[entry.mediaId]?.let { latestEntry ->
+                                            entry.copy(basicMediaListEntry = latestEntry)
+                                        } ?: entry
+                                    }
                                 Triple(name, entries, list.isCustomList == false)
                             }
                         }
