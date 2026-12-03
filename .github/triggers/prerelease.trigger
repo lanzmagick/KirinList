@@ -1,1 +1,1 @@
-KirinList v1.7.3 pre-release trigger #2 — rebuild with supported FOSS release compilation check and publish directly to GitHub Releases.
+KirinList v1.7.4 pre-release trigger — verify cache-safe in-place progress updates and publish directly to GitHub Releases.
