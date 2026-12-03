@@ -208,6 +208,7 @@ class UserMediaListViewModel(
     }
 
     override fun onUpdateListEntry(newListEntry: BasicMediaListEntry?) {
+        newListEntry?.let { locallyUpdatedEntries[it.mediaId] = it }
         mutableUiState.value.selectedItem?.let { selectedItem ->
             applyListEntryUpdate(selectedItem, newListEntry)
         }
