@@ -6,8 +6,8 @@
  * Curated release notes live at release-notes/v<NAME>.md and are required for publishing.
  */
 object AppVersion {
-    const val CODE = 140
-    const val NAME = "1.7.3"
+    const val CODE = 141
+    const val NAME = "1.7.4"
 
     const val WEAR_CODE = 200
     const val WEAR_NAME = "1.2.0-wear"
